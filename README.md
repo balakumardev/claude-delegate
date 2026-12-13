@@ -201,7 +201,7 @@ To support a CLI that is not listed, add an adapter and, if its output is not on
 
 ## Telling the session which agent is cheap
 
-The plugin cannot discover prices, so you declare them: put `"tier": "cheap"` on the agents that cost less and `"tier": "premium"` on the ones that cost more. Nothing is added to any prompt until you do. Once you have, the plugin adds one short paragraph to the system prompt, only in sessions that have `delegate_start`, and it still holds after a compaction. Which paragraph depends on the kind of session, told apart by `ANTHROPIC_BASE_URL` (unset, or Anthropic's own host, is an official session; any other host is a custom one):
+The plugin cannot discover prices, so you declare them: put `"tier": "cheap"` on the agents that cost less and `"tier": "premium"` on the ones that cost more. Nothing is added to any prompt until you do. Once you have, the plugin adds one short paragraph to the system prompt, only in sessions that have `delegate_start`, as a section of the system prompt. In a test, an Explore subagent did not get it. Which paragraph depends on the kind of session, told apart by `ANTHROPIC_BASE_URL` (unset, or Anthropic's own host, is an official session; any other host is a custom one):
 
 - **Official session, a `cheap` agent declared:** send bulk or well-defined, self-contained work to the cheap agents, verify what comes back, and keep planning, decisions and the final answer. Trivial one-step tasks are not worth delegating.
 - **Custom-host session, a `premium` agent declared:** before any `git push`, and whenever work is called final, ask the premium agents for a read-mode review of the diff and fix real findings first.

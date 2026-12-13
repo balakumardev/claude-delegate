@@ -2,7 +2,7 @@
 
 Hand work from one coding agent to another, and watch it happen.
 
-`claude-delegate` is a [Claude Code](https://code.claude.com) mod. It adds three tools that let a session start a job on another agent CLI, keep working while it runs, and read the answer later. A live **Delegations** pane shows every job: which agent, which model, the exact prompt, and what the agent is doing right now.
+`claude-delegate` adds three tools that let a session start a job on another agent CLI, keep working while it runs, and read the answer later. It is a [Claude Code](https://code.claude.com) mod with a live **Delegations** pane that shows every job: which agent, which model, the exact prompt, and what the agent is doing right now. It is also a [Codex](https://github.com/openai/codex) plugin, with the same tools and a live watcher in place of the pane (see [Use it from Codex](#use-it-from-codex)).
 
 It works in both directions. A session on your official Claude subscription can send bulk work to a cheaper model. A session on a cheaper model or another provider can ask the official subscription, or a different model family, for a review.
 
@@ -54,6 +54,7 @@ The last row is the one that bites. A Claude Code session pointed at a router ha
 ## Requirements
 
 - Claude Code with mod support. Developed against 2.1.336. The mod API is marked early access by Claude Code and may change.
+- For the Codex plugin: Codex CLI (developed against 0.170) and Node 22.18 or newer. The Codex side is plain JavaScript and loads the shared `hooks/*.ts` files by Node's built-in type stripping, so there is nothing to build.
 - `python3` on `PATH`. The launcher uses the standard library only.
 - The agent CLIs you want to use, installed and signed in on the same machine: `claude`, `codex`, `agy`, `opencode`, `grok`. An adapter whose program cannot be found is left out of the tool.
 - macOS. Nothing here is macOS-specific by design, but it has been run nowhere else.
@@ -77,14 +78,47 @@ Start a new session, or run `/reload-plugins`. Run `/delegations` to open the pa
 
 Installing at user scope makes the tools available in every session on the machine, including sessions started through wrappers and aliases that launch the same `claude` binary.
 
+## Use it from Codex
+
+The same tools, adapters and launcher, served to Codex by a small MCP server (`codex/server.mjs`, no dependencies). Install it from the same GitHub repository:
+
+```
+codex plugin marketplace add balakumardev/claude-delegate
+codex plugin add delegate@claude-delegate
+```
+
+Start a new Codex session. The tools show up as `delegate_start`, `delegate_result` and `delegate_cancel` of the `delegate` server. Your adapters file (`~/.config/delegate/adapters.json`) is shared with the Claude Code mod.
+
+How it differs from Claude Code:
+
+- **No pane, no wake-up.** Codex has no way to draw a pane or to be prompted when a background job ends. The model collects the answer with `delegate_result` and `wait_seconds` (up to 120; call again if the job is still running). The start result gives you a command to watch every job live in a second terminal or a side pane:
+
+  ```
+  node <plugin folder>/codex/watch.mjs          # add --all to include the Claude Code mod's jobs
+  ```
+
+  The plugin folder is the path printed in the start result (under `~/.codex/plugins/cache/claude-delegate/delegate/<version>/`). `--once` prints a single snapshot.
+- **Approvals.** Codex asks before it runs `delegate_start` or `delegate_cancel`; `delegate_result` only reads and does not ask. In a headless run (`codex exec`) an unapproved call fails with "requires approval". To let a trusted setup start jobs unattended, add this to `~/.codex/config.toml`:
+
+  ```toml
+  [plugins."delegate@claude-delegate".mcp_servers.delegate]
+  default_tools_approval_mode = "approve"
+  ```
+
+  It applies to the plugin's server only. Read the next point before you do.
+- **Write mode leaves Codex's sandbox.** A job runs as a normal process of yours, not inside the parent's sandbox. In a test, a Codex session running with a read-only sandbox started a write-mode `claude` job and the file was written. So approving `delegate_start` means approving whatever the delegate is told to do. Read mode keeps the strength the table above gives it.
+- **Jobs live in `~/.local/state/delegate/jobs`**, not the Claude Code mod's folder. Codex gives an MCP server a trimmed environment, so `DELEGATE_JOBS_DIR` set in your shell does not reach it.
+- **Nested Codex.** A delegated Codex that loads this plugin gets no tools: the server reads `DELEGATE_DEPTH` (forwarded by the plugin's config) and also looks for the launcher among its parent processes.
+- **Reinstall after an update.** Codex 0.170 does not expand a plugin-root variable in this kind of plugin, so `codex/mcp.json` carries a short bootstrap that finds the installed copy under `plugins/cache/claude-delegate/delegate/` and starts the newest version. After pulling a new version, remove and add the plugin again.
+
 ## Use
 
 You normally just ask. For example: "ask codex to review this module while you keep going", or "have the official Claude do a read-only review of my changes". The model calls the tools below.
 
 | Tool | What it does |
 |---|---|
-| `delegate_start` | Starts a job. `agent` and `prompt` are required. Optional: `mode` (`read` default, or `write`), `model`, `cwd`, `resume` (a finished job id), `notify` (default true). Returns a job id at once. |
-| `delegate_result` | With an id: status, progress and the answer. `wait_seconds` (up to 300) waits for the job to finish. With no id: lists every job. |
+| `delegate_start` | Starts a job. `agent` and `prompt` are required. Optional: `mode` (`read` default, or `write`), `model`, `cwd`, `resume` (a finished job id), `notify` (default true; Claude Code only). Returns a job id at once. |
+| `delegate_result` | With an id: status, progress and the answer. `wait_seconds` (up to 300; 120 in Codex) waits for the job to finish. With no id: lists every job. |
 | `delegate_cancel` | Stops a job and every process it started. |
 
 Things to know:
@@ -216,10 +250,19 @@ Run for real on macOS, from headless parents (`claude -p`), in both directions: 
 - Cancel left no process behind in a test where the agent had started a background command.
 - `claude plugin validate`, `claude plugin test` (pane rendering on terminal, desktop, vscode and mobile surfaces) and a strict TypeScript check pass.
 
+From Codex (0.170), through the installed plugin, with a read-only parent sandbox:
+
+- Delegating to `claude` and to a router-backed Claude Code adapter (a custom host in your own adapters file): start and read the answer back.
+- A read-mode job asked to create a file did not create it. A write-mode job did, which is the sandbox point above.
+- A delegated Codex, with the plugin installed and `DELEGATE_DEPTH` set, listed no delegate tools; a Codex session without it listed them.
+- Through the MCP server directly (a scripted client): `claude` start, wait, list, resume with a memory check, bad model id (job ends `failed` with the CLI's error), cancel with a background process left behind (none survived), `agy` and `opencode` read jobs, and the nested-agent guard with the environment variable, with it missing, and with the launcher as an ancestor.
+- `node --test tests/codex-mcp.test.mjs` passes (the bootstrap picks the highest installed version, ignores another marketplace's plugin, fails clearly when nothing is installed).
+
 Not verified:
 
 - **The interactive side.** The status line, the toast, the wake-up prompt and the pane have not been watched in a live terminal session.
 - **`grok`.** Wired from its `--help` output only, because the CLI was not signed in. It uses the plain-text fallback parser.
+- **Codex, interactive.** The approval prompts in the Codex terminal UI were not driven; only `codex exec` was. `codex plugin marketplace upgrade` and Codex versions newer than 0.170 were not tried.
 - Anything other than macOS.
 
 ## Develop
@@ -228,6 +271,7 @@ Not verified:
 claude plugin validate .      # manifest, marketplace file and hooks module
 claude plugin test .          # runs tests/*.test.tsx
 claude --plugin-dir .         # run Claude Code with the mod loaded from this folder
+node --test tests/codex-mcp.test.mjs   # the Codex plugin's bootstrap
 ```
 
 Layout:
@@ -236,12 +280,15 @@ Layout:
 .claude-plugin/    plugin.json and marketplace.json
 hooks/register.tsx tools, poller, pane, command
 hooks/adapters.ts  adapter merge, argument templates
-hooks/parsers.ts   one parser per CLI output format
+hooks/parsers.ts   one parser per CLI output format (shared with the Codex server)
+codex/             the Codex side: server.mjs (MCP), jobs.mjs, watch.mjs, mcp.json, hooks.json
+.codex-plugin/     the Codex plugin manifest
+.agents/plugins/   the Codex marketplace file
 scripts/delegate.py   detached launcher: start, supervise, cancel, alive
 config/adapters.json  shipped adapters
 examples/             template for your own adapters
 types/index.d.ts      the state contract
-tests/                render tests for the pane
+tests/                pane render tests (Claude Code) and the Codex bootstrap test
 ```
 
 For editor type information, Claude Code writes the mod API types into `.claude-plugin/types/` when it loads a mod from a folder it can watch, such as one given to `--plugin-dir` in an interactive session. That folder is git-ignored. `claude plugin validate` and `claude plugin test` need no extra setup.

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "delegate": {
+      "command": "node",
+      "args": [
+        "-e",
+        "const fs=require('fs'),p=require('path'),os=require('os');const home=process.env.CODEX_HOME||p.join(os.homedir(),'.codex');const dir=p.join(home,'plugins','cache','claude-delegate','delegate');let vs=[];try{vs=fs.readdirSync(dir).filter(v=>fs.existsSync(p.join(dir,v,'codex','server.mjs')))}catch{}vs.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));if(!vs.length){console.error('delegate: no installed plugin under '+dir);process.exit(1)}import(require('url').pathToFileURL(p.join(dir,vs[vs.length-1],'codex','server.mjs')).href).catch(e=>{console.error('delegate: '+(e&&e.message||e));process.exit(1)})"
+      ],
+      "env_vars": [
+        "DELEGATE_DEPTH",
+        "CODEX_HOME"
+      ]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "delegate",
+  "version": "0.1.0",
+  "description": "Delegate tasks to other agent CLIs (Claude Code on any host, Codex, Antigravity, OpenCode, Grok) as background jobs, and read their answers back.",
+  "author": { "name": "balakumardev" },
+  "homepage": "https://github.com/balakumardev/claude-delegate",
+  "repository": "https://github.com/balakumardev/claude-delegate",
+  "license": "MIT",
+  "keywords": ["agents", "delegate", "subagents", "claude-code", "codex", "opencode"],
+  "mcpServers": "./codex/mcp.json",
+  "hooks": "./codex/hooks.json",
+  "interface": {
+    "displayName": "Delegate",
+    "shortDescription": "Hand tasks to other agent CLIs and collect their answers",
+    "longDescription": "Starts Claude Code (any provider), Codex, Antigravity, OpenCode or Grok as detached background jobs with read-only or write mode, lets Codex read their progress and answers, and survives long runs without MCP timeouts.",
+    "developerName": "balakumardev",
+    "category": "Coding",
+    "capabilities": ["Interactive", "Read", "Write"]
+  }
+}

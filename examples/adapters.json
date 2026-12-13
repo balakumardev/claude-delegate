@@ -1,0 +1,23 @@
+{
+  "adapters": {
+    "my-host": {
+      "extends": "claude",
+      "label": "Claude Code on my own Anthropic-compatible host",
+      "model": "my-model-id",
+      "env": {
+        "ANTHROPIC_BASE_URL": "https://llm.example.com",
+        "ANTHROPIC_MODEL": "{model}",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "{model}",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "{model}",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "{model}"
+      },
+      "envFromFile": {
+        "ANTHROPIC_AUTH_TOKEN": "~/.config/delegate/my-host.token"
+      }
+    },
+    "codex": {
+      "extends": "codex",
+      "model": "set-a-model-id-your-account-accepts"
+    }
+  }
+}

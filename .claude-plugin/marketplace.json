@@ -1,0 +1,16 @@
+{
+  "name": "claude-delegate",
+  "owner": {
+    "name": "balakumardev"
+  },
+  "plugins": [
+    {
+      "name": "delegate",
+      "source": "./",
+      "description": "Run other agent CLIs (Claude Code on any host, Codex, Antigravity, OpenCode, Grok) as tracked background jobs, with a live pane showing each prompt and its progress."
+    }
+  ],
+  "metadata": {
+    "description": "Delegate work to other agent CLIs from Claude Code, with a live pane."
+  }
+}

@@ -1,0 +1,6 @@
+.DS_Store
+*.log
+.claude-plugin/types/
+tsconfig.json
+node_modules/
+*.js

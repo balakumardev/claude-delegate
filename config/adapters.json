@@ -1,0 +1,202 @@
+{
+  "strip": [],
+  "adapters": {
+    "claude": {
+      "kind": "claude",
+      "label": "Claude Code on your official Claude subscription login",
+      "bin": "claude",
+      "model": "opus",
+      "readOnly": "tools",
+      "argv": [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "{model_args}",
+        "{mode_args}"
+      ],
+      "resumeArgv": [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--resume",
+        "{session}",
+        "{model_args}",
+        "{mode_args}"
+      ],
+      "modelArgs": [
+        "--model",
+        "{model}"
+      ],
+      "modeArgs": {
+        "read": [
+          "--permission-mode",
+          "dontAsk",
+          "--allowedTools",
+          "Read",
+          "Grep",
+          "Glob",
+          "WebFetch",
+          "WebSearch",
+          "Bash(git diff:*)",
+          "Bash(git log:*)",
+          "Bash(git show:*)",
+          "Bash(git status:*)",
+          "Bash(ls:*)",
+          "Bash(cat:*)",
+          "Bash(rg:*)",
+          "Bash(wc:*)",
+          "Bash(head:*)",
+          "Bash(tail:*)",
+          "--disallowedTools",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ],
+        "write": [
+          "--dangerously-skip-permissions"
+        ]
+      },
+      "stdinPrompt": true
+    },
+    "codex": {
+      "kind": "codex",
+      "label": "OpenAI Codex CLI",
+      "bin": "codex",
+      "readOnly": "enforced",
+      "argv": [
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "{model_args}",
+        "{mode_args}",
+        "{prompt}"
+      ],
+      "resumeArgv": [
+        "exec",
+        "resume",
+        "--json",
+        "--skip-git-repo-check",
+        "{model_args}",
+        "{mode_args}",
+        "{session}",
+        "{prompt}"
+      ],
+      "modelArgs": [
+        "-m",
+        "{model}"
+      ],
+      "modeArgs": {
+        "read": [
+          "-c",
+          "sandbox_mode=\"read-only\""
+        ],
+        "write": [
+          "-c",
+          "sandbox_mode=\"workspace-write\""
+        ]
+      }
+    },
+    "agy": {
+      "kind": "agy",
+      "label": "Antigravity CLI (Gemini models)",
+      "bin": "agy",
+      "readOnly": "tools",
+      "argv": [
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "stream-json",
+        "{model_args}",
+        "{mode_args}"
+      ],
+      "resumeArgv": [
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "stream-json",
+        "--conversation",
+        "{session}",
+        "{model_args}",
+        "{mode_args}"
+      ],
+      "modelArgs": [
+        "--model",
+        "{model}"
+      ],
+      "modeArgs": {
+        "read": [
+          "--mode",
+          "plan"
+        ],
+        "write": []
+      },
+      "readPreamble": "This is a read-only task. Do not write a plan, do not ask for confirmation or approval, and do not modify any file. Read whatever you need and answer directly.\n\n"
+    },
+    "opencode": {
+      "kind": "opencode",
+      "label": "OpenCode (its own configured default model unless one is given as provider/model)",
+      "bin": "opencode",
+      "readOnly": "advisory",
+      "argv": [
+        "run",
+        "--format",
+        "json",
+        "{model_args}",
+        "{mode_args}",
+        "{prompt}"
+      ],
+      "resumeArgv": [
+        "run",
+        "--format",
+        "json",
+        "-s",
+        "{session}",
+        "{model_args}",
+        "{mode_args}",
+        "{prompt}"
+      ],
+      "modelArgs": [
+        "-m",
+        "{model}"
+      ],
+      "modeArgs": {
+        "read": [
+          "--agent",
+          "plan"
+        ],
+        "write": []
+      },
+      "readPreamble": "This is a read-only task. Do not write a plan, do not ask for confirmation or approval, and do not modify any file. Read whatever you need and answer directly.\n\n"
+    },
+    "grok": {
+      "kind": "text",
+      "label": "Grok CLI (xAI); needs `grok login` first",
+      "bin": "grok",
+      "readOnly": "advisory",
+      "argv": [
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "plain",
+        "{model_args}",
+        "{mode_args}"
+      ],
+      "modelArgs": [
+        "-m",
+        "{model}"
+      ],
+      "modeArgs": {
+        "read": [
+          "--permission-mode",
+          "plan"
+        ],
+        "write": [
+          "--always-approve"
+        ]
+      },
+      "readPreamble": "This is a read-only task. Do not write a plan, do not ask for confirmation or approval, and do not modify any file. Read whatever you need and answer directly.\n\n"
+    }
+  }
+}

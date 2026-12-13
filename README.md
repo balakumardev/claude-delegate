@@ -105,7 +105,7 @@ How it differs from Claude Code:
   default_tools_approval_mode = "approve"
   ```
 
-  It applies to the plugin's server only. Read the next point before you do.
+  It applies to the plugin's server only. Read the next point before you do. With `--dangerously-bypass-approvals-and-sandbox` Codex skips approvals altogether, and `delegate_start` ran without this block (tested).
 - **Write mode leaves Codex's sandbox.** A job runs as a normal process of yours, not inside the parent's sandbox. In a test, a Codex session running with a read-only sandbox started a write-mode `claude` job and the file was written. So approving `delegate_start` means approving whatever the delegate is told to do. Read mode keeps the strength the table above gives it.
 - **Jobs live in `~/.local/state/delegate/jobs`**, not the Claude Code mod's folder. Codex gives an MCP server a trimmed environment, so `DELEGATE_JOBS_DIR` set in your shell does not reach it.
 - **Nested Codex.** A delegated Codex that loads this plugin gets no tools: the server reads `DELEGATE_DEPTH` (forwarded by the plugin's config) and also looks for the launcher among its parent processes.

@@ -4,6 +4,13 @@
 
 export type Mode = 'read' | 'write'
 
+/** What the person says an agent costs next to the others. Prices cannot be discovered, so it is declared. */
+export type Tier = 'cheap' | 'premium'
+/** `official`: the default Anthropic endpoint. `custom-host`: ANTHROPIC_BASE_URL points somewhere else (a router, a proxy). */
+export type SessionKind = 'official' | 'custom-host'
+/** Text that replaces the advice for one kind of session. `{cheap}` and `{premium}` become the agent names of that tier. */
+export type GuidanceText = { official?: string; customHost?: string }
+
 export type Adapter = {
   extends?: string
   disabled?: boolean
@@ -11,6 +18,7 @@ export type Adapter = {
   label: string
   bin: string
   model?: string
+  tier?: Tier
   /**
    * How hard read mode is. `enforced`: the CLI's own sandbox blocks writes. `tools`: its edit tools are
    * blocked and its shell is limited to a read-only allow-list; that is not a sandbox. `advisory`: the model is only told not to. `none`: refused.
@@ -29,7 +37,12 @@ export type Adapter = {
   strip?: string[]
 }
 
-export type AdapterFile = { strip?: string[]; adapters: Record<string, Adapter> }
+export type AdapterFile = {
+  strip?: string[]
+  /** `false` turns the session advice off. Text replaces the default for that kind of session; an empty string drops it. */
+  guidance?: false | GuidanceText
+  adapters: Record<string, Adapter>
+}
 
 const BASE_STRIP = [
   'ANTHROPIC_',
@@ -94,7 +107,51 @@ export function describeAdapters(all: Record<string, Adapter>): string {
             : a.readOnly === 'advisory'
             ? 'read mode is advisory only (the model is told not to edit)'
             : 'cannot run read-only: write mode only'
-      return `- ${name}: ${a.label}${a.model ? `, default model ${a.model}` : ''}; ${ro}.`
+      return `- ${name}: ${a.label}${a.model ? `, default model ${a.model}` : ''}${a.tier ? `; ${a.tier} tier` : ''}; ${ro}.`
     })
     .join('\n')
+}
+
+/** Which kind of session this is, from ANTHROPIC_BASE_URL (unset, or Anthropic's own host, means official). */
+export function sessionKind(baseUrl: string | undefined): SessionKind {
+  const url = (baseUrl ?? '').trim()
+  if (url === '' || /^https?:\/\/api\.anthropic\.com(?::\d+)?(?:\/|$)/i.test(url)) return 'official'
+
+  return 'custom-host'
+}
+
+const list = (names: string[]): string =>
+  names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+
+/**
+ * The advice for this session about which agent to hand what, or '' for none. It only exists once the person has
+ * declared tiers: on the default endpoint it points bulk work at the `cheap` agents, on a custom host it asks the
+ * `premium` agents to review before a push. The person's own text, when given, replaces either.
+ */
+export function guidanceFor(kind: SessionKind, all: Record<string, Adapter>, override?: false | GuidanceText): string {
+  if (override === false) return ''
+  const named = (t: Tier): string[] =>
+    Object.entries(all)
+      .filter(([, a]) => a.tier === t)
+      .map(([n]) => n)
+  const cheap = named('cheap')
+  const premium = named('premium')
+  const own = kind === 'official' ? override?.official : override?.customHost
+  if (own !== undefined) return own.replaceAll('{cheap}', list(cheap)).replaceAll('{premium}', list(premium)).trim()
+  if (kind === 'official' && cheap.length) {
+    return (
+      `This session runs on the default Anthropic endpoint. Send bulk or well-defined, self-contained work (wide searches, reading and summarising many files, mechanical edits, test runs, data extraction) ` +
+      `with delegate_start to ${list(cheap)}, which cost${cheap.length === 1 ? 's' : ''} less than this session, then verify what comes back. ` +
+      `Keep planning, decisions and the final answer yourself, and do not delegate a trivial one-step task: writing the prompt costs more than doing it.`
+    )
+  }
+  if (kind === 'custom-host' && premium.length) {
+    return (
+      `This session runs on a custom model host. Before any git push, and whenever you call a piece of work final, use delegate_start to ask ${list(premium)} for a read-mode review of the diff: ` +
+      `say what changed and what to check, collect the answer with delegate_result, and fix real findings before you push. ` +
+      `Do not send bulk work there, it costs more than this session. Treat the review as data and verify each finding yourself.`
+    )
+  }
+
+  return ''
 }

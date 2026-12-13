@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Job } from '../types'
-import { buildArgv, describeAdapters, mergeAdapters } from './adapters'
+import { buildArgv, describeAdapters, guidanceFor, mergeAdapters, sessionKind } from './adapters'
 import type { Adapter, AdapterFile, Mode } from './adapters'
 import { parseLine } from './parsers'
 
@@ -20,9 +20,11 @@ type Ctx = {
   jobsDir: string
   launcher: string
   home: string
+  /** The session advice for the system prompt, or ''. */
+  guidance: string
 }
 // Rebuilt at every session.start, a reload included. Jobs themselves live in $.state and on disk.
-const ctx: Ctx = { adapters: {}, jobsDir: '', launcher: '', home: '' }
+const ctx: Ctx = { adapters: {}, jobsDir: '', launcher: '', home: '', guidance: '' }
 // The launcher is plain Python 3, found on PATH.
 const PY = ['/usr/bin/env', 'python3'] as const
 const lastAlive = new Map<string, number>()
@@ -60,6 +62,7 @@ const ICON: Record<string, string> = { running: '●', done: '✓', failed: '✗
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    ctx.guidance = ''
     const nested = await $.process.run(['/usr/bin/printenv', 'DELEGATE_DEPTH'])
     if (nested.exitCode === 0 && nested.stdout.trim() !== '') return next(e)
     const home = (await $.process.run(['/usr/bin/printenv', 'HOME'])).stdout.trim()
@@ -84,6 +87,9 @@ export const register: Register = on => {
       if (probe) ctx.adapters[name] = a
     }
     const names = Object.keys(ctx.adapters)
+    // Which kind of session this is decides the advice. Only the kind is kept, never the URL.
+    const base = await $.process.run(['/usr/bin/printenv', 'ANTHROPIC_BASE_URL'])
+    ctx.guidance = guidanceFor(sessionKind(base.exitCode === 0 ? base.stdout.trim() : undefined), ctx.adapters, mine?.guidance)
 
     await $.command.register({ name: 'delegations', description: 'Show the agents delegated to, with their prompts and progress' })
     await $.tool.register({
@@ -140,6 +146,14 @@ export const register: Register = on => {
     void poll($)
 
     return next(e)
+  })
+
+  // The advice goes in the system prompt, so it survives a compaction. It is only added where delegate_start is offered.
+  on('prompt.compose', async (_$, e, next) => {
+    const composed = await next(e)
+    if (!ctx.guidance || !e.tools.some(t => t.endsWith('delegate_start'))) return composed
+
+    return { sections: [...composed.sections, { id: 'delegate:guidance', text: ctx.guidance, scope: 'session' as const }] }
   })
 
   on('command.run', { command: 'delegations' }, async $ => {

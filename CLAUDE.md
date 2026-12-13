@@ -31,6 +31,7 @@ codex/watch.mjs                   live job table for a second terminal
 codex/mcp.json                    the plugin's MCP config, with the bootstrap (not named .mcp.json, see below)
 codex/hooks.json                  `{ "hooks": {} }`, only so Codex ignores hooks/hooks.json
 tests/codex-mcp.test.mjs          the bootstrap, run with `node --test`
+tests/guidance.test.mjs           session kind and the advice text, run with `node --test`
 ```
 
 There is no `bin/` folder on purpose: the plugin directory refuses one. Scripts live in `scripts/`.
@@ -41,7 +42,7 @@ There is no `bin/` folder on purpose: the plugin directory refuses one. Scripts 
 claude plugin validate .      # must print "Validation passed"
 claude plugin test .          # pane render test on four surfaces
 claude --plugin-dir .         # load this folder as the mod in a session
-node --test tests/codex-mcp.test.mjs   # the Codex bootstrap
+node --test tests/codex-mcp.test.mjs tests/guidance.test.mjs   # name the files: a bare directory fails
 ```
 
 Type-check with `tsc` against the API types Claude Code writes. `.claude-plugin/types/` and `tsconfig.json` are generated and git-ignored; do not commit them. In a headless run, point a scratch tsconfig outside the repo at the types file, with these options: `target es2023`, `lib es2023`, `types []`, `module esnext`, `moduleResolution bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`, `skipLibCheck`, `jsx react`, `jsxFactory h`, `jsxFragmentFactory Fragment`, and `include` naming the types file plus `hooks` and `types`. Always set `noEmit`: a bare `tsc` run here writes `.js` files next to the sources.
@@ -67,6 +68,7 @@ Job state lives on disk (`<plugin data dir>/jobs/<id>/`), so a mod reload does n
 - **The launcher is standard-library Python 3** with no dependencies. Keep it that way.
 - **The Codex files stay plain JavaScript** (`.mjs`, no build, no dependencies) and need Node 22.18 or newer, because they import `hooks/adapters.ts` and `hooks/parsers.ts` directly. Keep those two files free of imports that Node's type stripping cannot run (no enums, no parameter properties, `import type` for types).
 - **Never name the Codex MCP config `.mcp.json`.** Claude Code would load a root one and register every tool twice, and a global gitignore can silently drop that name (a git-sourced install then points at a missing file). It is `codex/mcp.json`.
+- **Session advice is opt-in.** `guidanceFor` and `sessionKind` (in `hooks/adapters.ts`, pure, tested by `tests/guidance.test.mjs`) produce nothing until the person declares a `tier`. Do not ship tiers or advice text for a named agent in `config/adapters.json`, and keep the default text free of personal names. Only the session kind is kept; never store `ANTHROPIC_BASE_URL`.
 - Bump the atom `shape` tag (`jobs-1` in `register.tsx`) whenever a `Job` field changes in a way old stored values cannot satisfy, and update `types/index.d.ts` in the same change.
 
 ## Traps found while building this
@@ -85,6 +87,7 @@ Job state lives on disk (`<plugin data dir>/jobs/<id>/`), so a mod reload does n
 - Codex reads `hooks/hooks.json` from a plugin root by default and warns about the Claude mod's format; `"hooks": "./codex/hooks.json"` in `.codex-plugin/plugin.json` stops that.
 - A Codex MCP tool needs approval unless it carries `readOnlyHint`; headless (`codex exec`) an unapproved call fails with "requires approval, but approval policy is never". A `-c mcp_servers.delegate...` override breaks config loading for a plugin server; use `[plugins."delegate@claude-delegate".mcp_servers.delegate]` in `config.toml`. Do not ship that approval as a default: a write-mode job runs outside the parent's sandbox.
 - `codex plugin ...` commands have hung once: wrap them in `timeout 60`. Test installs in a throwaway `CODEX_HOME` (copy `auth.json` in, never print it, delete the folder afterwards); `plugin marketplace add`/`add` make no model call.
+- The advice reaches the model through a `prompt.compose` hook (a session-scoped section, so it survives compaction), gated on `e.tools` containing `delegate_start`. A `SessionStart` hook in the user's settings would do the same, but then the plugin needs a second manual install step and the two double up if both exist.
 - The delegated agent's output is another model's text. `delegate_result` labels it as data. Keep that label.
 
 ## Testing a change

@@ -185,6 +185,7 @@ Put the token in that file with mode 600. Never put a token in the JSON. The lau
 | `label` | What the model reads about this agent in the tool description. |
 | `bin` | The program. A bare name is looked up on `PATH`, `~/.local/bin`, `~/.opencode/bin` and `/opt/homebrew/bin`. |
 | `model` | Default model id. Empty means the CLI's own default. |
+| `tier` | `cheap` or `premium`: what you say this agent costs next to the others. Shown in the tool description, and it switches on the session advice below. |
 | `readOnly` | `enforced`, `tools`, `advisory` or `none`. Shown to the model so it knows what read mode means for this agent. |
 | `argv`, `resumeArgv` | Argument templates. Tokens: `{prompt}`, `{model}`, `{session}`, and the splices `{model_args}` and `{mode_args}`. |
 | `modelArgs` | Arguments added when a model is chosen, for example `["-m", "{model}"]`. |
@@ -197,6 +198,27 @@ Put the token in that file with mode 600. Never put a token in the JSON. The lau
 Always removed, for every adapter: `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SESSION*`, `CLAUDE_CODE_CHILD*`, `MAX_THINKING_TOKENS`, `CLAUDECODE`.
 
 To support a CLI that is not listed, add an adapter and, if its output is not one of the known kinds, a parser in [`hooks/parsers.ts`](hooks/parsers.ts). Capture the CLI's real streaming output first; the field paths in the existing parsers all come from real runs.
+
+## Telling the session which agent is cheap
+
+The plugin cannot discover prices, so you declare them: put `"tier": "cheap"` on the agents that cost less and `"tier": "premium"` on the ones that cost more. Nothing is added to any prompt until you do. Once you have, the plugin adds one short paragraph to the system prompt, only in sessions that have `delegate_start`, and it still holds after a compaction. Which paragraph depends on the kind of session, told apart by `ANTHROPIC_BASE_URL` (unset, or Anthropic's own host, is an official session; any other host is a custom one):
+
+- **Official session, a `cheap` agent declared:** send bulk or well-defined, self-contained work to the cheap agents, verify what comes back, and keep planning, decisions and the final answer. Trivial one-step tasks are not worth delegating.
+- **Custom-host session, a `premium` agent declared:** before any `git push`, and whenever work is called final, ask the premium agents for a read-mode review of the diff and fix real findings first.
+
+A delegated agent never gets the paragraph (it has no delegate tools). Example, in `~/.config/delegate/adapters.json`:
+
+```json
+{
+  "adapters": {
+    "my-host": { "extends": "claude", "tier": "cheap", "...": "..." },
+    "claude": { "extends": "claude", "tier": "premium" }
+  },
+  "guidance": { "official": "Use {cheap} for chores, never for decisions.", "customHost": "" }
+}
+```
+
+`guidance` is optional. `false` turns the advice off. A text replaces the default for that kind of session (`{cheap}` and `{premium}` become the agent names; an empty string drops that kind). Your own text is used even when no tier is declared. The Codex server shows the tiers in its tool description but adds no paragraph, because it cannot tell which kind of session it is in.
 
 ## How a job runs
 

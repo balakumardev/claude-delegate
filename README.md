@@ -109,7 +109,7 @@ How it differs from Claude Code:
 - **Write mode leaves Codex's sandbox.** A job runs as a normal process of yours, not inside the parent's sandbox. In a test, a Codex session running with a read-only sandbox started a write-mode `claude` job and the file was written. So approving `delegate_start` means approving whatever the delegate is told to do. Read mode keeps the strength the table above gives it.
 - **Jobs live in `~/.local/state/delegate/jobs`**, not the Claude Code mod's folder. Codex gives an MCP server a trimmed environment, so `DELEGATE_JOBS_DIR` set in your shell does not reach it.
 - **Nested Codex.** A delegated Codex that loads this plugin gets no tools: the server reads `DELEGATE_DEPTH` (forwarded by the plugin's config) and also looks for the launcher among its parent processes.
-- **Reinstall after an update.** Codex 0.170 does not expand a plugin-root variable in this kind of plugin, so `codex/mcp.json` carries a short bootstrap that finds the installed copy under `plugins/cache/claude-delegate/delegate/` and starts the newest version. After pulling a new version, remove and add the plugin again.
+- **Reinstall after an update.** Codex 0.170 does not expand a plugin-root variable in this kind of plugin, so `codex/mcp.json` carries a short bootstrap that finds the installed copy under `plugins/cache/claude-delegate/delegate/` and starts the newest version. To update, run `codex plugin marketplace upgrade claude-delegate`: it replaces the installed copy with the new version (tested from 0.1.0 to 0.2.0). A marketplace added from a local folder is not refreshed that way; remove and add the plugin again there.
 
 ## Use
 
@@ -284,7 +284,7 @@ Not verified:
 
 - **The interactive side.** The status line, the toast, the wake-up prompt and the pane have not been watched in a live terminal session.
 - **`grok`.** Wired from its `--help` output only, because the CLI was not signed in. It uses the plain-text fallback parser.
-- **Codex, interactive.** The approval prompts in the Codex terminal UI were not driven; only `codex exec` was. `codex plugin marketplace upgrade` and Codex versions newer than 0.170 were not tried.
+- **Codex, interactive.** The approval prompts in the Codex terminal UI were not driven; only `codex exec` was. Codex versions newer than 0.170 were not tried.
 - Anything other than macOS.
 
 ## Develop

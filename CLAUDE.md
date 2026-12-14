@@ -4,7 +4,7 @@ Guidance for Claude Code (and humans) working in this repository.
 
 ## What this is
 
-`claude-delegate` is a Claude Code **mod**: a hooks module that registers three tools (`delegate_start`, `delegate_result`, `delegate_cancel`), a `/delegations` command and a live pane. It starts other agent CLIs (Claude Code on any host, Codex, Antigravity, OpenCode, Grok) as detached background jobs and shows them. The same repository is also a **Codex plugin**: a zero-dependency MCP server (`codex/server.mjs`) serving the same three tools from the same adapters, parsers and launcher. Read `README.md` for the user-facing description.
+`claude-delegate` is a Claude Code **mod**: a hooks module that registers four tools (`delegate_start`, `delegate_send`, `delegate_result`, `delegate_cancel`), a `/delegations` command and a live pane. It starts other agent CLIs (Claude Code on any host, Codex, Antigravity, OpenCode, Grok) as detached background jobs and shows them. The same repository is also a **Codex plugin**: a zero-dependency MCP server (`codex/server.mjs`) serving the same four tools from the same adapters, parsers and launcher. Jobs can be messaged while they run (steering, questions to the parent, named teammates, persistent idle agents): see the "Messaging" section below. Read `README.md` for the user-facing description.
 
 The mod API is early access and may change between Claude Code releases. Developed against Claude Code 2.1.336.
 
@@ -15,17 +15,22 @@ The mod API is early access and may change between Claude Code releases. Develop
 .claude-plugin/marketplace.json   makes this repo installable as a marketplace
 hooks/hooks.json                  { "modules": ["./register.tsx"] }
 hooks/register.tsx                tools, poller, pane, command, notify
-hooks/adapters.ts                 adapter merge, argv templates, tool-description text
+hooks/adapters.ts                 adapter merge, argv templates, team preamble, tool-description text
+hooks/team.ts                     messaging helpers shared with the Codex server: names, targets, send reports, wake-up text
 hooks/parsers.ts                  one parser per CLI output format
-scripts/delegate.py               detached launcher: start | supervise | cancel | alive
+scripts/delegate.py               detached launcher: start | supervise | cancel | alive | send | roster; the supervisor's stdin pump
+scripts/mailbox.py                the `teammate` MCP server handed to each agent (stdlib only)
 config/adapters.json              shipped adapters (data, not code)
 examples/adapters.json            template for a user's own adapters
 types/index.d.ts                  the `$.state` contract (Job, JobStatus)
 tests/pane.test.tsx               render test, runs under `claude plugin test`
+tests/test_launcher.py            launcher and mailbox against tests/fixtures/fake_agent.py (python3 -m unittest)
+tests/team.test.mjs               messaging helpers, argv for live input and the mailbox
+tests/steer.test.mjs              codex/server.mjs -> launcher -> fake agent, no model
 
 .codex-plugin/plugin.json         Codex manifest (read before .claude-plugin/)
 .agents/plugins/marketplace.json  Codex marketplace file
-codex/server.mjs                  stdio MCP server: the three tools for Codex
+codex/server.mjs                  stdio MCP server: the four tools for Codex
 codex/jobs.mjs                    job folders -> status, progress, answer (imports hooks/*.ts)
 codex/watch.mjs                   live job table for a second terminal
 codex/mcp.json                    the plugin's MCP config, with the bootstrap (not named .mcp.json, see below)
@@ -42,7 +47,8 @@ There is no `bin/` folder on purpose: the plugin directory refuses one. Scripts 
 claude plugin validate .      # must print "Validation passed"
 claude plugin test .          # pane render test on four surfaces
 claude --plugin-dir .         # load this folder as the mod in a session
-node --test tests/codex-mcp.test.mjs tests/guidance.test.mjs   # name the files: a bare directory fails
+node --test tests/*.test.mjs  # name files or a glob: a bare directory fails
+python3 -m unittest tests/test_launcher.py   # also run it once with /usr/bin/python3 (3.9): Codex's trimmed PATH can resolve python3 to it
 ```
 
 Type-check with `tsc` against the API types Claude Code writes. `.claude-plugin/types/` and `tsconfig.json` are generated and git-ignored; do not commit them. In a headless run, point a scratch tsconfig outside the repo at the types file, with these options: `target es2023`, `lib es2023`, `types []`, `module esnext`, `moduleResolution bundler`, `strict`, `noUncheckedIndexedAccess`, `noEmit`, `skipLibCheck`, `jsx react`, `jsxFactory h`, `jsxFragmentFactory Fragment`, and `include` naming the types file plus `hooks` and `types`. Always set `noEmit`: a bare `tsc` run here writes `.js` files next to the sources.
@@ -51,7 +57,7 @@ Type-check with `tsc` against the API types Claude Code writes. `.claude-plugin/
 
 1. `session.start` loads `config/adapters.json`, merges `~/.config/delegate/adapters.json` over it, drops adapters whose program is not installed, and registers the tools. The `delegate_start` description and its `agent` enum are built from that list, so the model sees exactly what is available. If `DELEGATE_DEPTH` is set in the environment, it registers nothing (no recursion).
 2. `delegate_start` builds argv from the adapter template, writes a spec as JSON on stdin to `scripts/delegate.py start`, and returns a job id at once.
-3. The launcher forks a supervisor in its own session. The supervisor removes every environment variable matching the strip prefixes, adds the adapter's `env`, reads `envFromFile` token files, starts the CLI, writes `pid`, waits, and writes `exit`.
+3. The launcher forks a supervisor in its own session (for a live adapter it keeps the child's stdin open and feeds it, see "Messaging"). The supervisor removes every environment variable matching the strip prefixes, adds the adapter's `env`, reads `envFromFile` token files, starts the CLI, writes `pid`, waits, and writes `exit`.
 4. A `$.clock.every(1500)` poller reads new bytes of each running job's `out.log`, feeds whole lines to `parseLine(kind, line)`, and updates `$.state` (`delegate.jobs`, last 60). The pane, status line, toast and wake-up prompt are all driven from that.
 
 Codex side: `codex/server.mjs` does the same work without a state atom. It writes `meta.json` next to the launcher's `spec.json`, and every `delegate_result` re-reads the job folder (`viewJob` in `jobs.mjs`: `exit`, `cancelled`, `pid` and a parse of `out.log` with the same `parseLine`). Jobs live in `~/.local/state/delegate/jobs`. Nothing wakes Codex when a job ends, so the model polls with `delegate_result` (wait capped at 120 s, inside the 135 s a call was measured to survive).
@@ -90,6 +96,23 @@ Job state lives on disk (`<plugin data dir>/jobs/<id>/`), so a mod reload does n
 - The advice reaches the model through a `prompt.compose` hook gated on `e.tools` containing `delegate_start`. It is a session-scoped section of the system prompt, which the engine rebuilds after a compaction (the compaction itself was not tested). An Explore subagent started from an official session reported no such paragraph, so subagents did not get it. A `SessionStart` hook in the user's settings would do the same, but then the plugin needs a second manual install step and the two double up if both exist.
 - The delegated agent's output is another model's text. `delegate_result` labels it as data. Keep that label.
 
+## Messaging (steering, questions to the parent, teammates, persistent agents)
+
+State is files in the job folder (see the docstring of `scripts/delegate.py`): `inbox.jsonl` (to the agent), `outbox.jsonl` (from it), `inbox.live` / `inbox.read` / `inbox.hold` (delivery cursors), `idle`, `closed`. Everything goes through the launcher, so the Claude mod and the Codex server share one implementation: `delegate.py send` resolves a target and appends under a flock; the supervisor's pump feeds a live CLI; `scripts/mailbox.py` is the agent's side.
+
+- **Adapters are still data.** `live` + `liveArgs` (stdin takes more user turns) and `mailboxArgs` (how the CLI gets the `teammate` MCP server) are adapter fields. Do not special-case an agent in `register.tsx` or `server.mjs`. `buildArgv` only adds the preamble for an adapter that has `mailboxArgs`.
+- **The prompt is written by the supervisor, not by shell redirection, for a live adapter.** `spec.live` gives the child a pipe; `stdin.txt` still holds the prompt text for the record.
+- **Never count `result` events to decide a live agent is done.** Claude Code folds a line that arrives during a turn into that turn: one `result` for two lines (measured, num_turns 4, one result). The pump gives every line a `uuid`, waits for the CLI's `isReplay` echo of each, and closes stdin (or marks `idle`) only when everything written was read, a `result` came after the last read, and that result says `queued_turn_count` 0.
+- **The last result decides success.** An interrupt ends the cut-off turn with `subtype: error_during_execution`, `is_error: true`, empty `result`, and the next turn can succeed. `isError` is therefore set from each result, not sticky (`advance` in register.tsx and `readOut` in codex/jobs.mjs).
+- **A mailbox tool that waits must hold delivery.** `send_message`/`check_inbox` with `wait_seconds` write `inbox.hold`; the pump skips delivery while it is fresh (under 60 s) and treats `inbox.read` as delivered. Without the hold the pump typed the reply into stdin first and the waiting tool timed out after its full wait. The tool marks messages read before it releases the hold.
+- **Clear `idle` before writing `inbox.live`.** A host that sends and then immediately reads must not see a stale idle job.
+- **stream-json input keeps the process alive until stdin closes**, and a background Bash task (`run_in_background`) keeps `claude -p` alive after that, with a second `result` when the task finishes: the same as plain `-p` before this change. Do not reap it; the last result is the one reported.
+- **MCP server for `codex`**: `-c mcp_servers.teammate.command/args/default_tools_approval_mode="approve"` works for `codex exec` and `exec resume`. Without the approval mode a headless call fails with "requires approval". The server runs outside Codex's sandbox, so a read-only job can still write its mailbox.
+- **`{python}` in an argv element** is replaced by the supervisor with its own `sys.executable`, so the MCP server starts with the same interpreter whatever PATH the agent sees.
+- **A name means the live job.** `findJob` and `send` prefer a running/idle job over a finished one with the same name; ids always win. A name is free again once its job ends.
+- **Non-live interrupt = cancel, then `startJob` with `resume`**, which gives a new job id, keeps the name, and notes the old job. It needs a session id from the CLI's output.
+- **Codex live steering is not built.** `codex app-server` has `turn/steer {threadId, expectedTurnId, input}` and `turn/interrupt`, checked with a throwaway client; `codex exec` has no input channel. It would be a second live dialect hosted by the supervisor (JSON-RPC over stdio) plus its own parser kind.
+
 ## Testing a change
 
 Unit-level checks are `validate` and `test`. They do not run an agent. For any change to the launcher, an adapter, a parser or the tools, run real jobs and look at the results:
@@ -102,6 +125,8 @@ Unit-level checks are `validate` and `test`. They do not run an agent. For any c
 6. A bad model id: the job ends `failed` with the CLI's error text, not `done`.
 
 For the Codex side, run the same through the installed plugin from a `codex exec -s read-only` parent in a throwaway `CODEX_HOME` with the approval block: delegate to `claude` and to a router-backed Claude Code adapter, a read-mode write attempt, and a delegated `codex` that must list no delegate tools (with a no-guard control that does list them). Cancel, resume and the other adapters go through the scripted-client path, which exercises the same server code.
+
+7. Messaging (any change to the pump, the mailbox, `delegate_send` or the argv of a live adapter): steer a real `claude` job during a long Bash call and check it ends by itself; a persistent job answers twice from its own context; an interrupt; `send_message` with `wait_seconds` returns the reply inside the tool result (check the job's wall time against the wait, not just the answer); a `codex` job asking the parent through the MCP server; a codex `interrupt` (cancel then resume). `tests/test_launcher.py` and `tests/steer.test.mjs` use a fake agent and do not replace these.
 
 Say which of these you ran. A check that predates the change proves nothing. The interactive pieces (pane, status line, toast, wake-up) can only be seen in a live terminal session; if you did not watch them, say so.
 

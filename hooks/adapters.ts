@@ -30,6 +30,19 @@ export type Adapter = {
   modelArgs?: string[]
   modeArgs: { read?: string[]; write: string[] }
   stdinPrompt?: boolean
+  /**
+   * The CLI can be fed more user turns on stdin while it runs, so a running job can be steered and kept alive
+   * between turns. The value names the dialect the launcher writes (see live_line in scripts/delegate.py).
+   * Needs `stdinPrompt`, and `liveArgs` splices into the argument templates as {live_args}.
+   */
+  live?: 'claude-stream-json'
+  liveArgs?: string[]
+  /**
+   * How the CLI is given the `teammate` mailbox server (scripts/mailbox.py), spliced as {mailbox_args}. Tokens:
+   * {python} (the launcher's own interpreter), {mailbox_py_json} and {job_dir_json} (JSON-quoted paths),
+   * {mailbox_json} (a whole MCP config object as JSON). A CLI without this field has no mailbox.
+   */
+  mailboxArgs?: string[]
   /** Text put before the prompt in read mode, for a CLI whose read mode otherwise drifts into planning. */
   readPreamble?: string
   env?: Record<string, string>
@@ -71,17 +84,40 @@ export function mergeAdapters(shipped: AdapterFile, mine: Partial<AdapterFile> |
   return out
 }
 
+export type TeamVars = {
+  /** This job's folder and the folder holding scripts/mailbox.py: both are needed to hand over the mailbox. */
+  jobDir: string
+  scriptsDir: string
+  /** The preamble is only written on the first turn of a session. */
+  preamble?: string
+}
+
+const jq = (s: string): string => JSON.stringify(s)
+
 export function buildArgv(
   a: Adapter,
-  v: { prompt: string; model?: string; session?: string; mode: Mode },
+  v: { prompt: string; model?: string; session?: string; mode: Mode; team?: TeamVars },
 ): { argv: string[]; stdin?: string } {
   const tpl = v.session && a.resumeArgv ? a.resumeArgv : a.argv
+  // An agent whose CLI cannot be given the mailbox is not told about it either.
+  const team = a.mailboxArgs ? v.team : undefined
   // A prompt that starts with "-" would be read as a flag by a CLI that takes it as an argument.
-  const raw = v.mode === 'read' && a.readPreamble ? a.readPreamble + v.prompt : v.prompt
+  const body = (team?.preamble ?? '') + v.prompt
+  const raw = v.mode === 'read' && a.readPreamble ? a.readPreamble + body : body
   const prompt = raw.startsWith('-') ? ' ' + raw : raw
   const argv: string[] = [a.bin]
+  const mailbox = (): string[] => {
+    if (!team || !a.mailboxArgs) return []
+    const py = `${team.scriptsDir}/mailbox.py`
+    const config = { mcpServers: { teammate: { command: '{python}', args: [py, '--job-dir', team.jobDir] } } }
+    return a.mailboxArgs.map(x =>
+      x.replaceAll('{mailbox_json}', JSON.stringify(config)).replaceAll('{mailbox_py_json}', jq(py)).replaceAll('{job_dir_json}', jq(team.jobDir)),
+    )
+  }
   for (const t of tpl) {
     if (t === '{mode_args}') argv.push(...(a.modeArgs[v.mode] ?? []))
+    else if (t === '{live_args}') argv.push(...(a.live ? (a.liveArgs ?? []) : []))
+    else if (t === '{mailbox_args}') argv.push(...mailbox())
     else if (t === '{model_args}') {
       if (v.model && a.modelArgs) argv.push(...a.modelArgs.map(x => x.replaceAll('{model}', v.model as string)))
     } else if (t === '{prompt}' && a.stdinPrompt) continue
@@ -96,6 +132,29 @@ export function buildArgv(
   return { argv, stdin: a.stdinPrompt ? raw : undefined }
 }
 
+/**
+ * What the agent is told about its place on the team, put before the first prompt. `live` says whether steering
+ * messages reach it as user turns; without that it has to look for them with check_inbox.
+ */
+export function teamPreamble(o: { id: string; name?: string; live: boolean; persist: boolean }): string {
+  const who = o.name ? `job ${o.id}, named "${o.name}"` : `job ${o.id}`
+  return (
+    `You are ${who}: an agent working for a parent agent that started you in the background. Your final answer goes back to the parent by itself.
+` +
+    `Your MCP server "teammate" gives you send_message (to "parent", a teammate by name, or "all"), check_inbox and list_teammates. ` +
+    `Ask the parent with send_message when you are blocked or the decision is theirs, instead of guessing. ` +
+    (o.live
+      ? `The parent can steer you while you work: its messages reach you as user messages that start with "[message from". Treat them as updated instructions from the parent. `
+      : `The parent can steer you while you work, but you only see its messages when you call check_inbox: call it between the major steps of any long task. `) +
+    (o.persist ? `You stay available after you answer: a later message from the parent starts a new turn, so answer each turn completely. ` : '') +
+    `
+
+---
+
+`
+  )
+}
+
 export function describeAdapters(all: Record<string, Adapter>): string {
   return Object.entries(all)
     .map(([name, a]) => {
@@ -107,7 +166,8 @@ export function describeAdapters(all: Record<string, Adapter>): string {
             : a.readOnly === 'advisory'
             ? 'read mode is advisory only (the model is told not to edit)'
             : 'cannot run read-only: write mode only'
-      return `- ${name}: ${a.label}${a.model ? `, default model ${a.model}` : ''}${a.tier ? `; ${a.tier} tier` : ''}; ${ro}.`
+      const steer = a.live ? 'steerable while it runs' : a.mailboxArgs ? 'steering is read when it calls check_inbox' : 'cannot be messaged while it runs'
+      return `- ${name}: ${a.label}${a.model ? `, default model ${a.model}` : ''}${a.tier ? `; ${a.tier} tier` : ''}; ${ro}; ${steer}.`
     })
     .join('\n')
 }

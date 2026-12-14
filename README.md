@@ -2,13 +2,14 @@
 
 Hand work from one coding agent to another, and watch it happen.
 
-`claude-delegate` adds three tools that let a session start a job on another agent CLI, keep working while it runs, and read the answer later. It is a [Claude Code](https://code.claude.com) mod with a live **Delegations** pane that shows every job: which agent, which model, the exact prompt, and what the agent is doing right now. It is also a [Codex](https://github.com/openai/codex) plugin, with the same tools and a live watcher in place of the pane (see [Use it from Codex](#use-it-from-codex)).
+`claude-delegate` adds four tools that let a session start a job on another agent CLI, keep working while it runs, steer it or answer its questions mid-run, and read the answer later. It is a [Claude Code](https://code.claude.com) mod with a live **Delegations** pane that shows every job: which agent, which model, the exact prompt, and what the agent is doing right now. It is also a [Codex](https://github.com/openai/codex) plugin, with the same tools and a live watcher in place of the pane (see [Use it from Codex](#use-it-from-codex)).
 
 It works in both directions. A session on your official Claude subscription can send bulk work to a cheaper model. A session on a cheaper model or another provider can ask the official subscription, or a different model family, for a review.
 
 ```
  parent Claude Code session (any provider)
    |  delegate_start {agent, prompt, mode, model?}      returns a job id at once
+   |  delegate_send {to, message}                       steer it, or answer its question
    v
  +----------------------- delegate mod -----------------------+
  |  Delegations pane       agent, model, prompt, live steps    |
@@ -20,6 +21,7 @@ It works in both directions. A session on your official Claude subscription can 
      1. removes the parent's provider variables from the environment
      2. applies the adapter's own environment, reads its token from a file
      3. starts the CLI, writes out.log / err.log / exit in a job folder
+     4. feeds it your messages (a steerable CLI reads them mid-run)
                             |
     claude    codex    agy (Antigravity)    opencode    grok    your own hosts
 ```
@@ -87,18 +89,18 @@ codex plugin marketplace add balakumardev/claude-delegate
 codex plugin add delegate@claude-delegate
 ```
 
-Start a new Codex session. The tools show up as `delegate_start`, `delegate_result` and `delegate_cancel` of the `delegate` server. Your adapters file (`~/.config/delegate/adapters.json`) is shared with the Claude Code mod.
+Start a new Codex session. The tools show up as `delegate_start`, `delegate_send`, `delegate_result` and `delegate_cancel` of the `delegate` server. Your adapters file (`~/.config/delegate/adapters.json`) is shared with the Claude Code mod.
 
 How it differs from Claude Code:
 
-- **No pane, no wake-up.** Codex has no way to draw a pane or to be prompted when a background job ends. The model collects the answer with `delegate_result` and `wait_seconds` (up to 120; call again if the job is still running). The start result gives you a command to watch every job live in a second terminal or a side pane:
+- **No pane, no wake-up.** Codex has no way to draw a pane or to be prompted when a background job ends or writes to it. The model collects the answer with `delegate_result` and `wait_seconds` (up to 120; call again if the job is still running); that wait also ends when the agent sends a message. The start result gives you a command to watch every job live in a second terminal or a side pane:
 
   ```
   node <plugin folder>/codex/watch.mjs          # add --all to include the Claude Code mod's jobs
   ```
 
   The plugin folder is the path printed in the start result (under `~/.codex/plugins/cache/claude-delegate/delegate/<version>/`). `--once` prints a single snapshot.
-- **Approvals.** Codex asks before it runs `delegate_start` or `delegate_cancel`; `delegate_result` only reads and does not ask. In a headless run (`codex exec`) an unapproved call fails with "requires approval". To let a trusted setup start jobs unattended, add this to `~/.codex/config.toml`:
+- **Approvals.** Codex asks before it runs `delegate_start`, `delegate_send` or `delegate_cancel`; `delegate_result` only reads and does not ask. In a headless run (`codex exec`) an unapproved call fails with "requires approval". To let a trusted setup start jobs unattended, add this to `~/.codex/config.toml`:
 
   ```toml
   [plugins."delegate@claude-delegate".mcp_servers.delegate]
@@ -117,17 +119,52 @@ You normally just ask. For example: "ask codex to review this module while you k
 
 | Tool | What it does |
 |---|---|
-| `delegate_start` | Starts a job. `agent` and `prompt` are required. Optional: `mode` (`read` default, or `write`), `model`, `cwd`, `resume` (a finished job id), `notify` (default true; Claude Code only). Returns a job id at once. |
-| `delegate_result` | With an id: status, progress and the answer. `wait_seconds` (up to 300; 120 in Codex) waits for the job to finish. With no id: lists every job. |
-| `delegate_cancel` | Stops a job and every process it started. |
+| `delegate_start` | Starts a job. `agent` and `prompt` are required. Optional: `mode` (`read` default, or `write`), `model`, `cwd`, `resume` (a finished job id or name), `notify` (default true; Claude Code only), `name` (a handle for messaging), `persist` (stay alive between turns), `mailbox` (default true where the CLI supports it). Returns a job id at once. |
+| `delegate_send` | Sends a message to a running or idle job, by id or name, or to `all` live jobs. `interrupt: true` stops its current step first. See [Steer a job](#steer-a-job-and-let-agents-talk). |
+| `delegate_result` | With an id or name: status, progress, any messages the agent sent you, and the answer. `wait_seconds` (up to 300; 120 in Codex) waits for the job to finish its turn **or to write to you**. With no id: lists every job. |
+| `delegate_cancel` | Stops a job (running or idle) and every process it started. |
 
 Things to know:
 
 - **The delegate has no memory of your conversation.** The prompt has to carry everything: files, goal, constraints, what to return.
 - **Its answer is data, not instructions.** `delegate_result` labels it that way. Check claims before relying on them.
-- **Resume** continues the same agent session: `delegate_start` with `resume: "<job id>"` and a follow-up prompt. A session can only run one job at a time, so a second resume of a running session is refused.
-- **Wake-up:** when a job ends and `notify` is not false, the parent gets a short prompt telling it to read the result. A job the parent is already waiting on with `delegate_result` does not also wake it.
+- **Resume** continues the same agent session of a *finished* job: `delegate_start` with `resume: "<job id>"` and a follow-up prompt. A session can only run one job at a time, so a second resume of a running session is refused. To talk to a job that is still alive, use `delegate_send`.
+- **Wake-up:** when a job ends, answers and goes idle, or writes to you, and `notify` is not false, the parent gets a short prompt telling it to read the job. A job the parent is already waiting on with `delegate_result` does not also wake it.
 - **No recursion.** A delegated agent that loads this mod gets no `delegate_*` tools.
+
+## Steer a job, and let agents talk
+
+A job used to be reachable only after it ended. Now the parent can talk to it while it works, it can ask the parent questions, and several jobs can work as a team. The design follows Claude Code's agent teams (a file mailbox per agent, idle notices, broadcast, addressing by name), built for headless jobs on any CLI.
+
+| You want | Do |
+|---|---|
+| Correct or extend a job while it runs | `delegate_send {"to": "<id or name>", "message": "..."}` |
+| Cut off what it is doing and redirect it | the same with `"interrupt": true` |
+| An agent that stays alive between turns, with its context hot | `delegate_start {"persist": true, "name": "reviewer", ...}`, then `delegate_send` for each new turn. It shows as `idle` after each answer and ends with `delegate_cancel`, or by itself after 30 idle minutes |
+| The agent asks you something | It calls its `send_message {"to": "parent"}`. In Claude Code you are woken with its text; in Codex `delegate_result` with `wait_seconds` returns as soon as it writes. Answer with `delegate_send` |
+| Agents talk to each other | Give them `name`s. They use `send_message {"to": "<name>"}` and `list_teammates`. Jobs started by one parent session are one team |
+| Tell every live job something | `delegate_send {"to": "all", ...}` |
+
+Each agent whose adapter has `mailboxArgs` (shipped for `claude` and `codex`) is given a small `teammate` MCP server (`scripts/mailbox.py`, standard library only) with three tools, `send_message`, `check_inbox` and `list_teammates`, and a short note at the top of its first prompt saying so. `mailbox: false` leaves both out.
+
+How far each CLI goes:
+
+| Adapter | A message sent while it runs | `persist` | `interrupt` |
+|---|---|---|---|
+| `claude`, and any adapter that extends it (router hosts) | **Live.** Written to its stdin as a user turn; it reads it at its next step. Measured: a line sent during a long Bash call is read after the call returns, and the turn gives one answer for both | yes | a real interrupt of the turn, then the message |
+| `codex` | **Pulled.** Filed in its inbox. It sees the message when it calls `check_inbox` or `send_message` (it is told to between steps). It cannot be given input while it works | no | the job is stopped and its session resumed with the message, as a new job under the same name |
+| `agy`, `opencode` | no mailbox, no live input | no | stop and resume as a new job (not tested) |
+| `grok` | none | no | none |
+
+Things to know:
+
+- **A busy agent reads a live message at its next step, not instantly.** A long tool call has to finish first. `interrupt` cuts it short; the cut-off turn ends with an empty error result, and the job's status follows the last result.
+- **A message to a finished job is refused, not lost.** The report says so; continue the job with `delegate_start` and `resume`.
+- **`delegate_send` says what is known.** For a live agent it waits up to 3 seconds and reports whether the message was written to the agent's input. For a pull-only agent it says the message waits for `check_inbox`.
+- **An agent's words to you are another model's output.** They are quoted as data, in the wake-up prompt and in `delegate_result`.
+- **Names** are letters, digits, `-` and `_`, unique among live jobs, and free again once the job ends. A resumed job keeps its old name when that is free.
+- **Persistent agents hold a process** (and its memory) until cancelled or 30 idle minutes pass.
+- **Not copied from Claude Code's teams:** the shared task list, plan approval, and split-pane display. Claude Code does not run teammates in `-p` mode at all, which is why this lives in the launcher instead.
 
 ## Read mode and write mode
 
@@ -191,6 +228,8 @@ Put the token in that file with mode 600. Never put a token in the JSON. The lau
 | `modelArgs` | Arguments added when a model is chosen, for example `["-m", "{model}"]`. |
 | `modeArgs` | `{ "read": [...], "write": [...] }` arguments for each mode. |
 | `stdinPrompt` | Send the prompt on stdin instead of as an argument. |
+| `live`, `liveArgs` | The CLI reads further user turns on stdin while it runs, so the job can be steered and kept alive. `live` names the dialect the launcher writes (`claude-stream-json`); `liveArgs` is what `{live_args}` becomes in `argv` (for `claude`: `--input-format stream-json --replay-user-messages`). Needs `stdinPrompt`. |
+| `mailboxArgs` | How the CLI is handed the `teammate` MCP server; spliced where `argv` says `{mailbox_args}`. Tokens: `{python}`, `{mailbox_json}` (a whole MCP config), `{mailbox_py_json}` and `{job_dir_json}` (JSON-quoted paths). No field, no mailbox for that CLI. |
 | `readPreamble` | Text put before the prompt in read mode, for a CLI whose read mode drifts into planning. |
 | `env`, `envFromFile` | Environment to set. `envFromFile` maps a variable name to a file whose contents become its value. |
 | `strip` | Extra environment-variable prefixes to remove. A top-level `strip` in the file applies to every adapter. |
@@ -228,6 +267,8 @@ delegate_start
   -> launcher forks a detached supervisor (own session) and returns at once
        supervisor: remove provider vars, add adapter env, read token files,
                    start the CLI, write its pid, wait, write the exit record
+                   (a steerable CLI: keep its stdin open, write the prompt and each
+                    message as a user turn, close it once the agent has answered)
   -> every 1.5 s the mod reads new lines of out.log, parses them, updates the pane
   -> exit record appears: status becomes done / failed / cancelled
      a process that vanished without one is marked "lost"
@@ -240,6 +281,12 @@ spec.json   what was started (no secrets)      out.log   the CLI's stdout, as it
 stdin.txt   the prompt, if sent on stdin       err.log   its stderr, and launcher errors
 pid         the CLI's process id               exit      {"code": 0, "signal": null, ...}
 cancelled   present if you cancelled it
+
+inbox.jsonl   messages to the agent            outbox.jsonl  messages from it (to you, or copies of what it told a teammate)
+inbox.live    last one written to its stdin    inbox.read    last one it read through check_inbox / send_message
+inbox.hold    its mailbox tool is waiting for an answer: do not also type it in
+idle          {"turn": n, ...} while a persistent job waits for its next message
+closed        no more messages are taken (the job is ending)
 ```
 
 You can `tail -f` any `out.log`. Because jobs live on disk, reloading the mod does not kill them. Cancel kills the whole process tree, including commands the agent started in the background.
@@ -280,9 +327,21 @@ From Codex (0.170), through the installed plugin, with a read-only parent sandbo
 - Through the MCP server directly (a scripted client): `claude` start, wait, list, resume with a memory check, bad model id (job ends `failed` with the CLI's error), cancel with a background process left behind (none survived), `agy` and `opencode` read jobs, and the nested-agent guard with the environment variable, with it missing, and with the launcher as an ancestor.
 - `node --test tests/codex-mcp.test.mjs` passes (the bootstrap picks the highest installed version, ignores another marketplace's plugin, fails clearly when nothing is installed).
 
+Messaging and steering (added in 0.3.0), run for real with a headless parent and the Codex server's MCP interface:
+
+- `claude` (haiku): a message sent during a long Bash call was read after the call and answered in the same turn; the job then ended on its own. A persistent job answered, went idle, answered a second turn from its own context, and was cancelled. An interrupt cut off a running turn and the next message was answered. A child asked the parent a question with `send_message`, the parent answered with `delegate_send`, and the answer came back inside the tool result in about 9 seconds (it first took the full wait, which is why the launcher holds delivery while a mailbox tool waits).
+- `ccgo` (a router-backed Claude Code): the same persistent two-turn flow.
+- `codex`: a read-only job asked the parent a question through its `teammate` MCP server and got the answer; `interrupt` cancelled a job and continued its session as a new job under the same name.
+- After the argv change for `claude`: read mode still refused a write, a bad model id still ended `failed` in 4 seconds with the CLI's error, a router base URL and token in the parent's environment did not reach the child, and resume still remembered the earlier turn.
+- The Claude Code mod itself, driven by a headless `claude -p` parent that loaded it with `--plugin-dir`: `delegate_start` with `name` and `persist`, `delegate_result`, `delegate_send`, the job list, `delegate_cancel`.
+- `python3 -m unittest tests/test_launcher.py` (18 tests, run under Python 3.13 and the system Python 3.9) and `node --test tests/*.test.mjs` (27 tests, including the whole server path against a fake agent).
+
 Not verified:
 
-- **The interactive side.** The status line, the toast, the wake-up prompt and the pane have not been watched in a live terminal session.
+- **The interactive side.** The status line, the toast, the wake-up prompts (including the ones for an agent's message and for going idle) and the pane have not been watched in a live terminal session. The pane's new lines are covered by the render test only.
+- **Live steering of `codex`.** `codex exec` takes no input mid-run. `codex app-server` has a `turn/steer` request that does (it worked in a throwaway test), but this plugin does not host it yet; that is the next step.
+- **`agy` and `opencode` messaging.** They have no mailbox here and their interrupt-by-resume was not run.
+- **A strict TypeScript check** of `hooks/register.tsx`. The mod API types are only written when Claude Code loads the mod from a watched folder in an interactive session, which did not happen.
 - **`grok`.** Wired from its `--help` output only, because the CLI was not signed in. It uses the plain-text fallback parser.
 - **Codex, interactive.** The approval prompts in the Codex terminal UI were not driven; only `codex exec` was. Codex versions newer than 0.170 were not tried.
 - Anything other than macOS.
@@ -293,7 +352,8 @@ Not verified:
 claude plugin validate .      # manifest, marketplace file and hooks module
 claude plugin test .          # runs tests/*.test.tsx
 claude --plugin-dir .         # run Claude Code with the mod loaded from this folder
-node --test tests/codex-mcp.test.mjs   # the Codex plugin's bootstrap
+node --test tests/*.test.mjs  # the Codex bootstrap, session advice, messaging helpers, and the whole server path with a fake agent
+python3 -m unittest tests/test_launcher.py   # launcher and mailbox: live delivery, idle, hold, send
 ```
 
 Layout:
@@ -303,14 +363,16 @@ Layout:
 hooks/register.tsx tools, poller, pane, command
 hooks/adapters.ts  adapter merge, argument templates
 hooks/parsers.ts   one parser per CLI output format (shared with the Codex server)
+hooks/team.ts      messaging helpers: names, targets, reports, wake-up text (shared with the Codex server)
 codex/             the Codex side: server.mjs (MCP), jobs.mjs, watch.mjs, mcp.json, hooks.json
 .codex-plugin/     the Codex plugin manifest
 .agents/plugins/   the Codex marketplace file
-scripts/delegate.py   detached launcher: start, supervise, cancel, alive
+scripts/delegate.py   detached launcher: start, supervise, cancel, alive, send, roster
+scripts/mailbox.py    the `teammate` MCP server each agent is given (send_message, check_inbox, list_teammates)
 config/adapters.json  shipped adapters
 examples/             template for your own adapters
 types/index.d.ts      the state contract
-tests/                pane render tests (Claude Code) and the Codex bootstrap test
+tests/                pane render test, Codex bootstrap, messaging helpers, server path, launcher (fixtures/fake_agent.py)
 ```
 
 For editor type information, Claude Code writes the mod API types into `.claude-plugin/types/` when it loads a mod from a folder it can watch, such as one given to `--plugin-dir` in an interactive session. That folder is git-ignored. `claude plugin validate` and `claude plugin test` need no extra setup.

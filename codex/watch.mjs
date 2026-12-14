@@ -13,8 +13,8 @@ const roots = val('--dir') ? [val('--dir')] : flag('--all') ? [jobsRoot(), CLAUD
 
 const tty = process.stdout.isTTY
 const paint = (code, s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s)
-const ICON = { running: '●', done: '✓', failed: '✗', cancelled: '–', lost: '?' }
-const COLOR = { running: '33', done: '32', failed: '31' }
+const ICON = { running: '●', idle: '◌', done: '✓', failed: '✗', cancelled: '–', lost: '?' }
+const COLOR = { running: '33', idle: '36', done: '32', failed: '31' }
 
 function render() {
   const cols = process.stdout.columns || 100
@@ -22,13 +22,17 @@ function render() {
   const jobs = roots.flatMap(r => listJobs(r)).sort((a, b) => a.startedAt - b.startedAt)
   const now = Date.now()
   const running = jobs.filter(j => j.status === 'running').length
-  const lines = [paint('1', jobs.length ? `${jobs.length} delegated · ${running} running` : 'No delegated jobs yet.')]
+  const idle = jobs.filter(j => j.status === 'idle').length
+  const lines = [paint('1', jobs.length ? `${jobs.length} delegated · ${running} running${idle ? ` · ${idle} idle` : ''}` : 'No delegated jobs yet.')]
   for (const j of [...jobs].reverse()) {
-    const head = `${ICON[j.status] ?? '?'} ${j.id}  ${j.agent} · ${j.actualModel ?? j.model} · ${j.mode} · ${j.status} ${fmtElapsed((j.endedAt ?? now) - j.startedAt)}`
+    const label = j.name ? `${j.id} “${j.name}”` : j.id
+    const head = `${ICON[j.status] ?? '?'} ${label}  ${j.agent} · ${j.actualModel ?? j.model} · ${j.mode} · ${j.status}${j.turns > 1 ? ` (turn ${j.turns})` : ''} ${fmtElapsed((j.endedAt ?? now) - j.startedAt)}${j.unread ? `  ✉ ${j.unread} new` : ''}`
     lines.push(paint(`1;${COLOR[j.status] ?? '0'}`, clip(head, cols - 1)))
     if (j.prompt) lines.push(paint('2', clip(`  prompt: ${j.prompt.replace(/\s+/g, ' ')}`, wide * 2)))
     if (j.status === 'running') for (const p of j.progress.slice(-3)) lines.push(clip(`  ▸ ${p}`, wide))
     else for (const l of j.result.split('\n').filter(Boolean).slice(0, 3)) lines.push(clip(`  ${l}`, wide))
+    // The last two messages in or out: the steering, and the team talking.
+    for (const m of j.messages.slice(-2)) lines.push(paint('35', clip(`  ✉ ${m.from} → ${m.to}: ${m.text.replace(/\s+/g, ' ')}`, wide)))
     if (j.note && j.status !== 'done') lines.push(paint('31', clip(`  ! ${j.note.replace(/\s+/g, ' ')}`, wide * 2)))
     lines.push('')
   }

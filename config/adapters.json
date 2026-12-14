@@ -12,6 +12,8 @@
         "--output-format",
         "stream-json",
         "--verbose",
+        "{live_args}",
+        "{mailbox_args}",
         "{model_args}",
         "{mode_args}"
       ],
@@ -20,6 +22,8 @@
         "--output-format",
         "stream-json",
         "--verbose",
+        "{live_args}",
+        "{mailbox_args}",
         "--resume",
         "{session}",
         "{model_args}",
@@ -49,6 +53,9 @@
           "Bash(wc:*)",
           "Bash(head:*)",
           "Bash(tail:*)",
+          "mcp__teammate__send_message",
+          "mcp__teammate__check_inbox",
+          "mcp__teammate__list_teammates",
           "--disallowedTools",
           "Edit",
           "Write",
@@ -58,7 +65,17 @@
           "--dangerously-skip-permissions"
         ]
       },
-      "stdinPrompt": true
+      "stdinPrompt": true,
+      "live": "claude-stream-json",
+      "liveArgs": [
+        "--input-format",
+        "stream-json",
+        "--replay-user-messages"
+      ],
+      "mailboxArgs": [
+        "--mcp-config",
+        "{mailbox_json}"
+      ]
     },
     "codex": {
       "kind": "codex",
@@ -71,6 +88,7 @@
         "--skip-git-repo-check",
         "{model_args}",
         "{mode_args}",
+        "{mailbox_args}",
         "{prompt}"
       ],
       "resumeArgv": [
@@ -80,6 +98,7 @@
         "--skip-git-repo-check",
         "{model_args}",
         "{mode_args}",
+        "{mailbox_args}",
         "{session}",
         "{prompt}"
       ],
@@ -96,7 +115,15 @@
           "-c",
           "sandbox_mode=\"workspace-write\""
         ]
-      }
+      },
+      "mailboxArgs": [
+        "-c",
+        "mcp_servers.teammate.command=\"{python}\"",
+        "-c",
+        "mcp_servers.teammate.args=[{mailbox_py_json},\"--job-dir\",{job_dir_json}]",
+        "-c",
+        "mcp_servers.teammate.default_tools_approval_mode=\"approve\""
+      ]
     },
     "agy": {
       "kind": "agy",

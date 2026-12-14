@@ -1,6 +1,6 @@
 // Shared by the MCP server and the watcher: where jobs live and how to read one back from its folder.
 // It reuses the Claude mod's adapters and parsers, so there is one set of parsers for both hosts.
-import { accessSync, constants, readFileSync, readdirSync, statSync, openSync, readSync, closeSync, existsSync } from 'node:fs'
+import { accessSync, constants, readFileSync, readdirSync, statSync, openSync, readSync, closeSync, existsSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,12 +9,12 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 let core
 try {
-  core = { ...(await import('../hooks/adapters.ts')), ...(await import('../hooks/parsers.ts')) }
+  core = { ...(await import('../hooks/adapters.ts')), ...(await import('../hooks/parsers.ts')), ...(await import('../hooks/team.ts')) }
 } catch (e) {
   process.stderr.write(`delegate: cannot load hooks/*.ts (${e?.message}). Node 22.18 or newer is needed.\n`)
   process.exit(1)
 }
-export const { mergeAdapters, buildArgv, describeAdapters, parseLine } = core
+export const { mergeAdapters, buildArgv, describeAdapters, parseLine, teamPreamble, parseMail, findJob, isAlive, nameProblem, sendReport, render } = core
 
 export const jobsRoot = () =>
   process.env.DELEGATE_JOBS_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'delegate', 'jobs')
@@ -111,7 +111,8 @@ function readOut(dir, kind, finished) {
     if (p.result !== undefined) result = p.append ? result + p.result : p.result
     if (p.session) session = p.session
     if (p.model) model = p.model
-    if (p.isError) isError = true
+    // The last result decides: an interrupted turn ends in an error result, and the turn after it can succeed.
+    if (p.isError !== undefined) isError = p.isError
   }
   const value = { progress, result: clip(result, 40000), session, model, isError }
   parsedCache.set(dir, { key, value })
@@ -157,8 +158,10 @@ export function viewJob(id, root = jobsRoot()) {
   const meta = readJson(join(dir, 'meta.json')) ?? inferMeta(dir, spec)
   const exit = readJson(join(dir, 'exit'))
   const out = readOut(dir, meta.kind, exit !== null)
+  const mail = readMail(dir)
   const now = Date.now()
   let status = 'running'
+  let turns
   let endedAt
   let note
   if (exit) {
@@ -180,6 +183,10 @@ export function viewJob(id, root = jobsRoot()) {
       note = redact(clip(tail.trim() || (out.isError ? out.result : `exit code ${exit.code}`), 1200))
     }
   } else {
+    if (existsSync(join(dir, 'idle'))) {
+      status = 'idle'
+      turns = readJson(join(dir, 'idle'))?.turn
+    }
     const pid = Number.parseInt(existsSync(join(dir, 'pid')) ? readFileSync(join(dir, 'pid'), 'utf8') : '', 10)
     const quiet = now - Math.max(mtime(join(dir, 'out.log')), mtime(join(dir, 'pid')), meta.startedAt || 0)
     // The supervisor writes `exit` within milliseconds of the child ending: a dead pid with no record for this long is lost.
@@ -206,7 +213,38 @@ export function viewJob(id, root = jobsRoot()) {
     progress: out.progress,
     result: out.result,
     note,
+    name: spec.name || undefined,
+    team: spec.team || undefined,
+    live: Boolean(spec.live),
+    persist: Boolean(spec.persist),
+    turns,
+    messages: mail.messages,
+    unread: mail.unread,
   }
+}
+
+/** The job's mailbox as the parent sees it: every message in or out, and the agent's words to the parent it has not been shown. */
+function readMail(dir) {
+  const read = f => {
+    try {
+      return readFileSync(join(dir, f), 'utf8')
+    } catch {
+      return ''
+    }
+  }
+  const mine = n => Number.parseInt(read(n).trim(), 10) || 0
+  const out = parseMail(read('outbox.jsonl')).map(m => ({ ...m, dir: 'out' }))
+  const inn = parseMail(read('inbox.jsonl')).map(m => ({ ...m, dir: 'in' }))
+  const messages = [...inn, ...out].sort((a, b) => a.at - b.at)
+  const seen = mine('outbox.read')
+  return { messages, unread: out.filter(m => m.to === 'parent' && m.seq > seen).length }
+}
+
+/** Mark the agent's messages to the parent as shown. */
+export function markRead(id, root = jobsRoot()) {
+  const dir = join(root, id)
+  const last = parseMail(existsSync(join(dir, 'outbox.jsonl')) ? readFileSync(join(dir, 'outbox.jsonl'), 'utf8') : '').filter(m => m.to === 'parent').at(-1)
+  if (last) writeFileSync(join(dir, 'outbox.read'), String(last.seq))
 }
 
 /** Every job in the folder, oldest first. */

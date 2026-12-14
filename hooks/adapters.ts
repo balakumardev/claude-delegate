@@ -19,6 +19,8 @@ export type Adapter = {
   bin: string
   model?: string
   tier?: Tier
+  /** One line, in your words, on when to pick this agent. It is appended to the agent's entry in the tool description. */
+  whenToUse?: string
   /**
    * How hard read mode is. `enforced`: the CLI's own sandbox blocks writes. `tools`: its edit tools are
    * blocked and its shell is limited to a read-only allow-list; that is not a sandbox. `advisory`: the model is only told not to. `none`: refused.
@@ -163,7 +165,8 @@ export function describeAdapters(all: Record<string, Adapter>): string {
             ? 'read mode is advisory only (the model is told not to edit)'
             : 'cannot run read-only: write mode only'
       const steer = a.live ? 'steerable while it runs' : a.mailboxArgs ? 'steering is read when it calls check_inbox' : 'cannot be messaged while it runs'
-      return `- ${name}: ${a.label}${a.model ? `, default model ${a.model}` : ''}${a.tier ? `; ${a.tier} tier` : ''}; ${ro}; ${steer}.`
+      const when = a.whenToUse?.replace(/\s+/g, ' ').trim().slice(0, 400)
+      return `- ${name}: ${a.label}${a.model ? `, default model ${a.model}` : ''}${a.tier ? `; ${a.tier} tier` : ''}; ${ro}; ${steer}.${when ? ` Use it when: ${when}` : ''}`
     })
     .join('\n')
 }

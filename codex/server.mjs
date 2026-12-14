@@ -25,7 +25,7 @@ import {
   viewJob,
 } from './jobs.mjs'
 
-const VERSION = '0.3.1'
+const VERSION = '0.3.2'
 const IDLE_SECONDS = 1800
 // Jobs started by this server process are one team: their agents can message each other.
 const TEAM = `t${Date.now().toString(36)}`

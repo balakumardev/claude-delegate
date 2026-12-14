@@ -105,6 +105,15 @@ test('agents without live input or a mailbox are described as such, and are buil
   assert.match(describeAdapters({ claude: all.claude }), /steerable while it runs/)
   assert.match(describeAdapters({ codex: all.codex }), /steering is read when it calls check_inbox/)
   assert.match(describeAdapters({ grok: all.grok }), /cannot be messaged while it runs/)
+})
+
+test('whenToUse: the person\'s own line is appended to the agent\'s entry, on one line, and inherited only by what extends it', () => {
+  const mine = { adapters: { fast: { extends: 'claude', tier: 'cheap', whenToUse: 'chores, greps,\nbulk edits;   never decisions' }, deep: { extends: 'fast', whenToUse: 'hard debugging' } } }
+  const merged = mergeAdapters(shipped, mine)
+  assert.match(describeAdapters({ fast: merged.fast }), /\. Use it when: chores, greps, bulk edits; never decisions$/)
+  assert.match(describeAdapters({ deep: merged.deep }), /Use it when: hard debugging$/)
+  assert.doesNotMatch(describeAdapters({ claude: merged.claude }), /Use it when/)
+  assert.doesNotMatch(describeAdapters({ x: { ...merged.fast, whenToUse: '   ' } }), /Use it when/)
   const { argv } = buildArgv(all.grok, { prompt: 'p', mode: 'read', team })
   assert.ok(!argv.some(a => a.includes('mailbox') || a.includes('teammate')))
 })

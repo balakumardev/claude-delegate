@@ -225,6 +225,7 @@ Put the token in that file with mode 600. Never put a token in the JSON. The lau
 | `label` | What the model reads about this agent in the tool description. |
 | `bin` | The program. A bare name is looked up on `PATH`, `~/.local/bin`, `~/.opencode/bin` and `/opt/homebrew/bin`. |
 | `model` | Default model id. Empty means the CLI's own default. |
+| `whenToUse` | One line, in your words, on when to pick this agent ("chores, greps and bulk edits; never decisions"). It is appended to the agent's entry in the tool description as `Use it when: ...`, so the parent model reads it when it chooses. A model that extends another inherits the line, so set your own on it. |
 | `tier` | `cheap` or `premium`: what you say this agent costs next to the others. Shown in the tool description, and it switches on the session advice below. |
 | `readOnly` | `enforced`, `tools`, `advisory` or `none`. Shown to the model so it knows what read mode means for this agent. |
 | `argv`, `resumeArgv` | Argument templates. Tokens: `{prompt}`, `{model}`, `{session}`, and the splices `{model_args}` and `{mode_args}`. |

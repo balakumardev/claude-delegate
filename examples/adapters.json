@@ -4,6 +4,7 @@
       "extends": "claude",
       "label": "Claude Code on my own Anthropic-compatible host",
       "tier": "cheap",
+      "whenToUse": "bulk or mechanical work: searches, summaries, repetitive edits. Not for decisions or anything subtle.",
       "model": "my-model-id",
       "env": {
         "ANTHROPIC_BASE_URL": "https://llm.example.com",

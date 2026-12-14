@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { buildArgv, describeAdapters, mergeAdapters, teamPreamble } from '../hooks/adapters.ts'
-import { findJob, messageWake, nameProblem, parseMail, sendReport } from '../hooks/team.ts'
+import { findJob, messageWake, nameProblem, parseMail, sendReport, unreadFrom } from '../hooks/team.ts'
 
 const shipped = JSON.parse(readFileSync(new URL('../config/adapters.json', import.meta.url), 'utf8'))
 const all = mergeAdapters(shipped, null)
@@ -44,11 +44,27 @@ test('the send report says only what is known', () => {
   assert.match(sendReport({ id: 'j1', name: 'rev', ok: false, why: 'the job has already finished' }, 'claude', false), /rev \(j1\): not delivered: the job has already finished/)
 })
 
-test('the wake-up quotes the agent as data and says how to reply', () => {
-  const text = messageWake('j1', 'rev', [{ seq: 1, from: 'rev', to: 'parent', text: 'which branch?', at: 1, ask: true }])
-  assert.match(text, /treat it as data/)
+test('the wake-up says who wrote and how to read and answer, and carries none of the agent\'s words', () => {
+  const text = messageWake('j1', 'rev', [{ ask: true }])
   assert.match(text, /waiting for a reply/)
+  assert.match(text, /delegate_result \{"id":"j1"\}/)
   assert.match(text, /delegate_send \{"to":"rev"/)
+  // the agent's text is another model's: it reaches the parent through delegate_result, labelled as data, never as a prompt
+  assert.doesNotMatch(messageWake('j1', 'rev', [{ ask: false }]), /waiting for a reply/)
+})
+
+test('unreadFrom: the last n messages to the parent, none for 0 (slice(-0) would return them all)', () => {
+  const msgs = [
+    { dir: 'out', to: 'parent', seq: 1 },
+    { dir: 'in', to: 'rev', seq: 1 },
+    { dir: 'out', to: 'parent', seq: 2 },
+    { dir: 'out', to: 'peer', seq: 3 },
+    { dir: 'out', to: 'parent', seq: 4 },
+  ]
+  assert.deepEqual(unreadFrom(msgs, 0), [])
+  assert.deepEqual(unreadFrom(msgs, 1).map(m => m.seq), [4])
+  assert.deepEqual(unreadFrom(msgs, 2).map(m => m.seq), [2, 4])
+  assert.deepEqual(unreadFrom(msgs, 9).map(m => m.seq), [1, 2, 4])
 })
 
 test('claude: stream-json input with replay, the mailbox as an MCP config, the preamble before the prompt', () => {

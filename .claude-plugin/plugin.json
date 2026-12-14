@@ -1,6 +1,6 @@
 {
   "name": "delegate",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Run other agent CLIs (Claude Code on any host, Codex, Antigravity, OpenCode, Grok) as tracked background jobs, with a live pane showing each prompt and its progress.",
   "types": "./types/index.d.ts",
   "license": "MIT",

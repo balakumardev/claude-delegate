@@ -8,7 +8,9 @@ turn = 0.5
 merge = "--merge" in sys.argv
 if "--turn" in sys.argv:
     turn = float(sys.argv[sys.argv.index("--turn") + 1])
+replay_delay = float(sys.argv[sys.argv.index("--replay-delay") + 1]) if "--replay-delay" in sys.argv else 0.0
 lock = threading.Lock()
+turns_done = 0
 
 
 def emit(o):
@@ -43,6 +45,8 @@ while True:
         break
     texts = [m["message"]["content"]]
     if not merge:
+        if turns_done:
+            time.sleep(replay_delay)
         emit({"type": "user", "isReplay": True, "uuid": m.get("uuid"), "message": m["message"]})
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "working on: " + texts[0][:40]}]}})
     end = time.time() + turn
@@ -58,3 +62,4 @@ while True:
                 break
             texts.append(extra["message"]["content"])
     emit({"type": "result", "result": "answer to: " + " | ".join(texts), "session_id": "s-fake", "is_error": False, "queued_turn_count": q.qsize() if not merge else 0})
+    turns_done += 1

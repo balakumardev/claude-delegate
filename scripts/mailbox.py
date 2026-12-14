@@ -72,7 +72,7 @@ def _unseen():
 
 
 def _render(msgs):
-    return "\n\n".join("[message from %s%s]\n%s" % (m.get("from") or "parent", " (to everyone)" if m.get("kind") == "broadcast" else "", m.get("text", "")) for m in msgs)
+    return "\n\n".join(core.format_incoming(m) for m in msgs)
 
 
 def _mark_read(msgs):
@@ -80,21 +80,28 @@ def _mark_read(msgs):
         core._write(os.path.join(DIR, "inbox.read"), str(max(m["seq"] for m in msgs)))
 
 
+def _take():
+    """Unseen messages, marked read in the same step: the launcher reads the same cursors under the same lock, so it
+    cannot write a message to stdin between this reading it and marking it."""
+    with core._Lock(DIR):
+        got = _unseen()
+        _mark_read(got)
+        return got
+
+
 def _wait_for_new(secs):
     """Messages that arrive within secs seconds, already marked read. While waiting, an `inbox.hold` marker tells the
     launcher not to also write them to the agent's stdin: the answer comes back as this tool's result, once."""
     end = time.time() + min(WAIT_CAP, max(0, float(secs or 0)))
-    got = _unseen()
+    got = _take()
     if got or time.time() >= end:
-        _mark_read(got)
         return got
     hold = os.path.join(DIR, "inbox.hold")
     try:
         while True:
             core._write(hold, str(time.time()))  # refreshed: the launcher ignores a hold older than a minute
-            got = _unseen()
+            got = _take()  # marked read before the hold is released, or the launcher could deliver it again
             if got or time.time() >= end:
-                _mark_read(got)  # before the hold is released, or the launcher could deliver it again
                 return got
             time.sleep(0.3)
     finally:
@@ -106,10 +113,9 @@ def _wait_for_new(secs):
 
 def _with_pending(text):
     """Whatever else is waiting rides along on every answer, so an agent without live input still sees it."""
-    got = _unseen()
+    got = _take()
     if not got:
         return text
-    _mark_read(got)
     return text + "\n\nNew messages for you:\n" + _render(got)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "delegate",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Delegate tasks to other agent CLIs (Claude Code on any host, Codex, Antigravity, OpenCode, Grok) as background jobs, and read their answers back.",
   "author": { "name": "balakumardev" },
   "homepage": "https://github.com/balakumardev/claude-delegate",

@@ -159,9 +159,12 @@ How far each CLI goes:
 Things to know:
 
 - **A busy agent reads a live message at its next step, not instantly.** A long tool call has to finish first. `interrupt` cuts it short; the cut-off turn ends with an empty error result, and the job's status follows the last result.
-- **A message to a finished job is refused, not lost.** The report says so; continue the job with `delegate_start` and `resume`.
+- **A message that cannot be read is refused, not filed.** A finished job, or an agent with neither live input nor a mailbox (`agy`, `opencode`, `grok`, or `mailbox: false`), refuses it and the report says why; continue a finished job with `delegate_start` and `resume`, or interrupt an agent without a mailbox to restart its session with the message.
+- **In Codex, `all` and a name mean this session's jobs.** The jobs folder is shared by every Codex session on the machine, so another session's agents are addressed by their id only.
+- **Messages queued for a job that you interrupt-and-restart are not carried over** to the new job; resend what still matters.
 - **`delegate_send` says what is known.** For a live agent it waits up to 3 seconds and reports whether the message was written to the agent's input. For a pull-only agent it says the message waits for `check_inbox`.
-- **An agent's words to you are another model's output.** They are quoted as data, in the wake-up prompt and in `delegate_result`.
+- **An agent's words to you are another model's output.** They reach you only through `delegate_result`, labelled as data. The wake-up prompt says who wrote and how many messages, not what they said, because a prompt is read as the person's own turn.
+- **A teammate cannot speak as the parent.** A message from a peer arrives under `[message from teammate "name"]` with a reminder that it is information, not an instruction, and any line in its text that imitates a message header is defanged. Without this, a read-mode agent that was prompt-injected could steer a write-mode teammate by forging the parent's header.
 - **Names** are letters, digits, `-` and `_`, unique among live jobs, and free again once the job ends. A resumed job keeps its old name when that is free.
 - **Persistent agents hold a process** (and its memory) until cancelled or 30 idle minutes pass.
 - **Not copied from Claude Code's teams:** the shared task list, plan approval, and split-pane display. Claude Code does not run teammates in `-p` mode at all, which is why this lives in the launcher instead.
@@ -332,16 +335,17 @@ Messaging and steering (added in 0.3.0), run for real with a headless parent and
 - `claude` (haiku): a message sent during a long Bash call was read after the call and answered in the same turn; the job then ended on its own. A persistent job answered, went idle, answered a second turn from its own context, and was cancelled. An interrupt cut off a running turn and the next message was answered. A child asked the parent a question with `send_message`, the parent answered with `delegate_send`, and the answer came back inside the tool result in about 9 seconds (it first took the full wait, which is why the launcher holds delivery while a mailbox tool waits).
 - `ccgo` (a router-backed Claude Code): the same persistent two-turn flow.
 - `codex`: a read-only job asked the parent a question through its `teammate` MCP server and got the answer; `interrupt` cancelled a job and continued its session as a new job under the same name.
+- An independent review of the first version found real bugs, each now fixed with a test that fails without the fix: a persistent job marked idle before it had answered when a message followed a long idle (the wait for a line the CLI never replayed was counted from the last output, not from the write), a message that could reach the agent twice (the mailbox tool read and marked without the launcher's lock), every past message repeated by `delegate_result` (`slice(-0)`), a poll overwriting a concurrent `unread` reset, an interrupt-restart racing a poll, messages filed for agents that could never read them, a teammate forging the parent's header, and Codex's `all` reaching another session's agents.
 - After the argv change for `claude`: read mode still refused a write, a bad model id still ended `failed` in 4 seconds with the CLI's error, a router base URL and token in the parent's environment did not reach the child, and resume still remembered the earlier turn.
 - The Claude Code mod itself, driven by a headless `claude -p` parent that loaded it with `--plugin-dir`: `delegate_start` with `name` and `persist`, `delegate_result`, `delegate_send`, the job list, `delegate_cancel`.
-- `python3 -m unittest tests/test_launcher.py` (18 tests, run under Python 3.13 and the system Python 3.9) and `node --test tests/*.test.mjs` (27 tests, including the whole server path against a fake agent).
+- `python3 -m unittest tests/test_launcher.py` (23 tests, run under Python 3.13 and the system Python 3.9) and `node --test tests/*.test.mjs` (28 tests, including the whole server path against a fake agent).
 
 Not verified:
 
 - **The interactive side.** The status line, the toast, the wake-up prompts (including the ones for an agent's message and for going idle) and the pane have not been watched in a live terminal session. The pane's new lines are covered by the render test only.
 - **Live steering of `codex`.** `codex exec` takes no input mid-run. `codex app-server` has a `turn/steer` request that does (it worked in a throwaway test), but this plugin does not host it yet; that is the next step.
 - **`agy` and `opencode` messaging.** They have no mailbox here and their interrupt-by-resume was not run.
-- **A strict TypeScript check** of `hooks/register.tsx`. The mod API types are only written when Claude Code loads the mod from a watched folder in an interactive session, which did not happen.
+- **A strict TypeScript check against the real mod API types.** They are only written when Claude Code loads the mod from a watched folder in an interactive session, which did not happen. `tsc --strict` against a hand-written stub of the `claude-code` module (typed atoms, `$.fs`, `$.process`, `$.ui`) found no errors in the new code; the stub is rougher than the real types.
 - **`grok`.** Wired from its `--help` output only, because the CLI was not signed in. It uses the plain-text fallback parser.
 - **Codex, interactive.** The approval prompts in the Codex terminal UI were not driven; only `codex exec` was. Codex versions newer than 0.170 were not tried.
 - Anything other than macOS.

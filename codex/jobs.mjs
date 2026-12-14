@@ -14,7 +14,7 @@ try {
   process.stderr.write(`delegate: cannot load hooks/*.ts (${e?.message}). Node 22.18 or newer is needed.\n`)
   process.exit(1)
 }
-export const { mergeAdapters, buildArgv, describeAdapters, parseLine, teamPreamble, parseMail, findJob, isAlive, nameProblem, sendReport, render } = core
+export const { mergeAdapters, buildArgv, describeAdapters, parseLine, teamPreamble, parseMail, findJob, isAlive, nameProblem, sendReport, render, unreadFrom } = core
 
 export const jobsRoot = () =>
   process.env.DELEGATE_JOBS_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'delegate', 'jobs')
@@ -240,11 +240,16 @@ function readMail(dir) {
   return { messages, unread: out.filter(m => m.to === 'parent' && m.seq > seen).length }
 }
 
-/** Mark the agent's messages to the parent as shown. */
-export function markRead(id, root = jobsRoot()) {
+/**
+ * Mark the agent's messages to the parent as shown, up to the newest one actually shown (`shown` are the messages the
+ * caller printed): a message that arrived after the caller read the job stays unread.
+ */
+export function markRead(id, shown, root = jobsRoot()) {
   const dir = join(root, id)
-  const last = parseMail(existsSync(join(dir, 'outbox.jsonl')) ? readFileSync(join(dir, 'outbox.jsonl'), 'utf8') : '').filter(m => m.to === 'parent').at(-1)
-  if (last) writeFileSync(join(dir, 'outbox.read'), String(last.seq))
+  const seq = Math.max(0, ...shown.map(m => m.seq))
+  if (!seq) return
+  const had = Number.parseInt(existsSync(join(dir, 'outbox.read')) ? readFileSync(join(dir, 'outbox.read'), 'utf8').trim() : '0', 10) || 0
+  if (seq > had) writeFileSync(join(dir, 'outbox.read'), String(seq))
 }
 
 /** Every job in the folder, oldest first. */
